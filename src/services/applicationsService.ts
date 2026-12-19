@@ -1,5 +1,5 @@
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import type { ApplicationStatus } from '../data/skillsFormData';
+import type { ApplicationStatus } from '../formConfig/skillsFormData';
 import { db } from '../firebase';
 import {
   buildAssessmentDocumentData,

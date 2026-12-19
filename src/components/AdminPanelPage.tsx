@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   APPLICATION_STATUS_LABELS,
   type ApplicationStatus,
-} from '../data/skillsFormData';
+} from '../formConfig/skillsFormData';
 import {
   fetchAdminAssessments,
   fetchAdminStatus,

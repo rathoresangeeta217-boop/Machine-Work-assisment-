@@ -1,7 +1,7 @@
 import {
   CAPABILITY_COLUMNS,
   type CapabilityColumn,
-} from '../data/skillsFormData';
+} from '../formConfig/skillsFormData';
 import type { MachineMatrixState } from '../utils/applicationValidation';
 
 interface MachineMatrixTableProps {

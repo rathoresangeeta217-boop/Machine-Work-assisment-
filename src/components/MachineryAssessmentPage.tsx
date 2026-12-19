@@ -9,7 +9,7 @@ import {
   METALWORKING_MACHINES,
   WOODWORKING_MACHINES,
   type CapabilityColumn,
-} from '../data/skillsFormData';
+} from '../formConfig/skillsFormData';
 import { submitMachineryAssessment } from '../services/applicationsService';
 import {
   summarizeMatrixSkills,

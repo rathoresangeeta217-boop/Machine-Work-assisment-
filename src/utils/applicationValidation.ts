@@ -8,7 +8,7 @@ import {
   WOODWORKING_MACHINES,
   type ApplicationStatus,
   type CapabilityColumn,
-} from '../data/skillsFormData';
+} from '../formConfig/skillsFormData';
 
 export type MachineMatrixState = Record<string, CapabilityColumn[]>;
 

@@ -7,7 +7,7 @@ import {
   validateSkillsAssessment,
   type SkillsAssessmentInput,
 } from './applicationValidation';
-import { ALL_MACHINES } from '../data/skillsFormData';
+import { ALL_MACHINES } from '../formConfig/skillsFormData';
 
 function createEmptyInput(): SkillsAssessmentInput {
   return {

@@ -4,7 +4,7 @@ import {
   CNC_SOFTWARE_OPTIONS,
   MAINTENANCE_MANAGEMENT_OPTIONS,
   type ApplicationStatus,
-} from '../src/data/skillsFormData.ts';
+} from '../src/formConfig/skillsFormData.ts';
 import type { SavedAssessmentRecord } from '../src/utils/applicationValidation.ts';
 
 const VALID_STATUSES: ReadonlyArray<ApplicationStatus> = [
