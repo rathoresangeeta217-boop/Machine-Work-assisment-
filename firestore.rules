@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'marketing.srkmodular@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidStatus(status) {
+      return status in [
+        'new',
+        'shortlisted',
+        'trial_scheduled',
+        'hired',
+        'archived'
+      ];
+    }
+
+    function isValidOptionalList(arr, maxLen, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= maxItemLen));
+    }
+
+    function isValidYesNoOrEmpty(val) {
+      return val is string && val.size() <= 10 && val in ['', 'Yes', 'No'];
+    }
+
+    function isValidMachineryAssessment(data) {
+      return data.keys().hasAll([
+        'candidateName',
+        'mobileNumber',
+        'currentCompany',
+        'totalExperience',
+        'woodworkingSkills',
+        'metalworkingSkills',
+        'finishingSkills',
+        'notKnownMachines',
+        'cncSystems',
+        'otherCncSoftware',
+        'canReadDrawings',
+        'hasSupervisedTeam',
+        'teamSizeAndRole',
+        'managedMaintenance',
+        'otherMachines',
+        'strongestThreeMachines',
+        'declarationConfirmed',
+        'status',
+        'applicantUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'candidateName',
+        'mobileNumber',
+        'currentCompany',
+        'totalExperience',
+        'woodworkingSkills',
+        'metalworkingSkills',
+        'finishingSkills',
+        'notKnownMachines',
+        'cncSystems',
+        'otherCncSoftware',
+        'canReadDrawings',
+        'hasSupervisedTeam',
+        'teamSizeAndRole',
+        'managedMaintenance',
+        'otherMachines',
+        'strongestThreeMachines',
+        'declarationConfirmed',
+        'status',
+        'applicantUid',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.candidateName is string && data.candidateName.size() >= 2 && data.candidateName.size() <= 80
+      && data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 15 && data.mobileNumber.matches('^[0-9]{10,15}$')
+      && data.currentCompany is string && data.currentCompany.size() <= 100
+      && data.totalExperience is string && data.totalExperience.size() <= 30
+      && isValidOptionalList(data.woodworkingSkills, 20, 140)
+      && isValidOptionalList(data.metalworkingSkills, 10, 140)
+      && isValidOptionalList(data.finishingSkills, 4, 140)
+      && isValidOptionalList(data.notKnownMachines, 34, 100)
+      && isValidOptionalList(data.cncSystems, 5, 60)
+      && data.otherCncSoftware is string && data.otherCncSoftware.size() <= 100
+      && isValidYesNoOrEmpty(data.canReadDrawings)
+      && isValidYesNoOrEmpty(data.hasSupervisedTeam)
+      && data.teamSizeAndRole is string && data.teamSizeAndRole.size() <= 120
+      && isValidOptionalList(data.managedMaintenance, 2, 60)
+      && data.otherMachines is string && data.otherMachines.size() <= 500
+      && data.strongestThreeMachines is string && data.strongestThreeMachines.size() <= 800
+      && data.declarationConfirmed is bool && data.declarationConfirmed == true
+      && data.status is string && data.status.size() <= 24 && isValidStatus(data.status)
+      && data.applicantUid is string && data.applicantUid.size() >= 1 && data.applicantUid.size() <= 128 && data.applicantUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().applicantUid == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (
+        isVerifiedUser() && resource.data.applicantUid == request.auth.uid
+      );
+
+      allow create: if isValidId(applicationId)
+        && isValidMachineryAssessment(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth == null && incoming().applicantUid == 'public_applicant') ||
+          (isVerifiedUser() && incoming().applicantUid == request.auth.uid)
+        );
+
+      allow update: if isValidId(applicationId)
+        && isValidMachineryAssessment(incoming())
+        && isAdmin()
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(applicationId) && isAdmin();
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && (request.auth.uid == uid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

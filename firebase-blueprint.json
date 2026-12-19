@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "MachineryAssessment": {
+      "title": "MachineryAssessment",
+      "description": "SRK Modular Furniture Co. Machinery Skills Assessment submission matching the Google Apps Script tick-box form.",
+      "type": "object",
+      "properties": {
+        "candidateName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Candidate full name"
+        },
+        "mobileNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$",
+          "description": "Candidate mobile number digits"
+        },
+        "currentCompany": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "totalExperience": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "woodworkingSkills": {
+          "type": "array",
+          "description": "Selected woodworking machines with Operate/Maintain/Repair capabilities (0-20)"
+        },
+        "metalworkingSkills": {
+          "type": "array",
+          "description": "Selected metalworking machines with Operate/Maintain/Repair capabilities (0-10)"
+        },
+        "finishingSkills": {
+          "type": "array",
+          "description": "Selected finishing machines with Operate/Maintain/Repair capabilities (0-4)"
+        },
+        "notKnownMachines": {
+          "type": "array",
+          "description": "Machines left completely blank by candidate (0-34)"
+        },
+        "cncSystems": {
+          "type": "array",
+          "description": "CNC control systems / software worked on (0-5)"
+        },
+        "otherCncSoftware": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "canReadDrawings": {
+          "type": "string",
+          "enum": ["", "Yes", "No"],
+          "maxLength": 10
+        },
+        "hasSupervisedTeam": {
+          "type": "string",
+          "enum": ["", "Yes", "No"],
+          "maxLength": 10
+        },
+        "teamSizeAndRole": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "managedMaintenance": {
+          "type": "array",
+          "description": "Preventive maintenance schedules / breakdown records (0-2)"
+        },
+        "otherMachines": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "strongestThreeMachines": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "declarationConfirmed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["new", "shortlisted", "trial_scheduled", "hired", "archived"]
+        },
+        "applicantUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "candidateName",
+        "mobileNumber",
+        "currentCompany",
+        "totalExperience",
+        "woodworkingSkills",
+        "metalworkingSkills",
+        "finishingSkills",
+        "notKnownMachines",
+        "cncSystems",
+        "otherCncSoftware",
+        "canReadDrawings",
+        "hasSupervisedTeam",
+        "teamSizeAndRole",
+        "managedMaintenance",
+        "otherMachines",
+        "strongestThreeMachines",
+        "declarationConfirmed",
+        "status",
+        "applicantUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized SRK Modular Furniture Co. administrators.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/applications/{applicationId}": {
+      "schema": {
+        "$ref": "#/entities/MachineryAssessment"
+      },
+      "description": "Saved SRK Machinery Skills Assessment submissions"
+    },
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized recruitment administrators"
+    }
+  }
+}
