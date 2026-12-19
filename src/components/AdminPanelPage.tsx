@@ -1,5 +1,15 @@
-import { Lock, RefreshCw, Search, ShieldCheck, UserCheck } from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  Cloud,
+  Lock,
+  LogIn,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  UserCheck,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ADMIN_EMAIL as FIREBASE_ADMIN_EMAIL, auth, googleProvider } from '../firebase';
 import {
   APPLICATION_STATUS_LABELS,
   type ApplicationStatus,
@@ -7,9 +17,11 @@ import {
 import {
   fetchAdminAssessments,
   fetchAdminStatus,
+  fetchFirestoreAssessmentsForAdmin,
   loginAdminAccount,
   setupAdminAccount,
   updateAdminAssessmentStatus,
+  updateFirestoreAssessmentStatus,
 } from '../services/applicationsService';
 import type { SavedAssessmentRecord } from '../utils/applicationValidation';
 
@@ -27,66 +39,96 @@ export function AdminPanelPage({
   onAdminSignedOut,
 }: AdminPanelPageProps) {
   const [statusLoading, setStatusLoading] = useState(true);
+  const [backendAvailable, setBackendAvailable] = useState(true);
   const [configured, setConfigured] = useState(true);
-  const [statusError, setStatusError] = useState<string | null>(null);
 
-  // Auth / first-run setup inputs (never prefilled)
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Responses state
-  const [assessments, setAssessments] = useState<SavedAssessmentRecord[]>([]);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudAssessments, setCloudAssessments] = useState<
+    SavedAssessmentRecord[]
+  >([]);
+  const [apiAssessments, setApiAssessments] = useState<SavedAssessmentRecord[]>(
+    []
+  );
   const [loadingAssessments, setLoadingAssessments] = useState(false);
   const [assessmentsError, setAssessmentsError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | ApplicationStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | ApplicationStatus>(
+    'all'
+  );
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+    });
+    return unsubscribe;
+  }, []);
 
   const checkStatus = useCallback(async () => {
     setStatusLoading(true);
-    setStatusError(null);
     try {
       const status = await fetchAdminStatus(token);
+      setBackendAvailable(status.backendAvailable);
       setConfigured(status.configured);
-      if (token && !status.authenticated) {
+      if (token && status.backendAvailable && !status.authenticated) {
         onAdminSignedOut();
       }
-    } catch (err) {
-      setStatusError(
-        err instanceof Error ? err.message : 'Unable to reach admin service.'
-      );
     } finally {
       setStatusLoading(false);
     }
   }, [token, onAdminSignedOut]);
 
-  const loadAssessments = useCallback(
-    async (activeToken: string) => {
+  const loadCloudAssessments = useCallback(async (user: User | null) => {
+    if (!user || !user.emailVerified) {
+      setCloudAssessments([]);
+      return;
+    }
+    try {
+      const items = await fetchFirestoreAssessmentsForAdmin(user);
+      setCloudAssessments(items);
+    } catch (err) {
+      setAssessmentsError(
+        err instanceof Error ? err.message : 'Could not sync Firestore records.'
+      );
+    }
+  }, []);
+
+  const loadAllAssessments = useCallback(
+    async (activeToken: string | null, activeFirebaseUser: User | null) => {
+      if (!activeToken && !activeFirebaseUser?.emailVerified) {
+        return;
+      }
       setLoadingAssessments(true);
       setAssessmentsError(null);
       try {
-        const items = await fetchAdminAssessments(activeToken);
-        setAssessments(items);
-      } catch (err) {
-        const errWithStatus = err as Error & { status?: number };
-        if (errWithStatus.status === 401) {
-          onAdminSignedOut();
-          setAuthError('Your session has expired. Please sign in again.');
-          return;
+        if (activeToken) {
+          try {
+            const items = await fetchAdminAssessments(activeToken);
+            setApiAssessments(items);
+          } catch (err) {
+            const errWithStatus = err as Error & { status?: number };
+            if (errWithStatus.status === 401) {
+              onAdminSignedOut();
+              setAuthError('Your session has expired. Please sign in again.');
+              return;
+            }
+          }
         }
-        setAssessmentsError(
-          err instanceof Error ? err.message : 'Could not load responses.'
-        );
+        if (activeFirebaseUser?.emailVerified) {
+          await loadCloudAssessments(activeFirebaseUser);
+        }
       } finally {
         setLoadingAssessments(false);
       }
     },
-    [onAdminSignedOut]
+    [onAdminSignedOut, loadCloudAssessments]
   );
 
   useEffect(() => {
@@ -94,12 +136,13 @@ export function AdminPanelPage({
   }, [checkStatus]);
 
   useEffect(() => {
-    if (token) {
-      void loadAssessments(token);
+    if (token || firebaseUser?.emailVerified) {
+      void loadAllAssessments(token, firebaseUser);
     } else {
-      setAssessments([]);
+      setApiAssessments([]);
+      setCloudAssessments([]);
     }
-  }, [token, loadAssessments]);
+  }, [token, firebaseUser, loadAllAssessments]);
 
   const handleSetupSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -141,22 +184,53 @@ export function AdminPanelPage({
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    setAssessmentsError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Google Sign-In was cancelled.'
+      );
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOut(auth);
+    setCloudAssessments([]);
+  };
+
   const handleStatusChange = async (
     recordId: string,
     nextStatus: ApplicationStatus
   ) => {
-    if (!token) return;
     setUpdatingId(recordId);
     setAssessmentsError(null);
     try {
-      const updated = await updateAdminAssessmentStatus(
-        token,
-        recordId,
-        nextStatus
-      );
-      setAssessments((prev) =>
-        prev.map((item) => (item.id === recordId ? updated : item))
-      );
+      if (token) {
+        const updated = await updateAdminAssessmentStatus(
+          token,
+          recordId,
+          nextStatus
+        );
+        if (updated) {
+          setApiAssessments((prev) =>
+            prev.map((item) => (item.id === recordId ? updated : item))
+          );
+        }
+      }
+      if (
+        firebaseUser?.emailVerified &&
+        firebaseUser.email?.toLowerCase() === FIREBASE_ADMIN_EMAIL.toLowerCase()
+      ) {
+        await updateFirestoreAssessmentStatus(recordId, nextStatus);
+        setCloudAssessments((prev) =>
+          prev.map((item) =>
+            item.id === recordId ? { ...item, status: nextStatus } : item
+          )
+        );
+      }
     } catch (err) {
       setAssessmentsError(
         err instanceof Error ? err.message : 'Failed to update status.'
@@ -166,19 +240,32 @@ export function AdminPanelPage({
     }
   };
 
+  const assessments = useMemo(() => {
+    const byId = new Map<string, SavedAssessmentRecord>();
+    for (const item of cloudAssessments) {
+      byId.set(item.id, item);
+    }
+    for (const item of apiAssessments) {
+      if (!byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    return Array.from(byId.values());
+  }, [cloudAssessments, apiAssessments]);
+
   const filteredAssessments = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
     return assessments.filter((record) => {
       if (statusFilter !== 'all' && record.status !== statusFilter) {
         return false;
       }
-      if (!query) {
+      if (!q) {
         return true;
       }
       return (
-        record.candidateName.toLowerCase().includes(query) ||
-        record.mobileNumber.toLowerCase().includes(query) ||
-        record.currentCompany.toLowerCase().includes(query)
+        record.candidateName.toLowerCase().includes(q) ||
+        record.mobileNumber.toLowerCase().includes(q) ||
+        record.currentCompany.toLowerCase().includes(q)
       );
     });
   }, [assessments, searchQuery, statusFilter]);
@@ -202,6 +289,12 @@ export function AdminPanelPage({
     };
   }, [assessments]);
 
+  const isFirebaseAdmin =
+    Boolean(firebaseUser?.emailVerified) &&
+    firebaseUser?.email?.toLowerCase() === FIREBASE_ADMIN_EMAIL.toLowerCase();
+
+  const hasAccess = Boolean(token) || isFirebaseAdmin;
+
   if (statusLoading) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center text-sm text-[#52525B]">
@@ -210,138 +303,149 @@ export function AdminPanelPage({
     );
   }
 
-  if (statusError) {
-    return (
-      <div className="max-w-md mx-auto px-4 py-16">
-        <div className="bg-white border border-[#FECACA] rounded-lg p-6 space-y-3 text-center">
-          <p className="text-sm font-semibold text-[#B91C1C]">{statusError}</p>
-          <button
-            type="button"
-            onClick={() => void checkStatus()}
-            className="px-4 py-2 text-xs font-semibold text-white bg-[#18181B] rounded-md cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!token) {
+  if (!hasAccess) {
     return (
       <div className="max-w-md mx-auto px-4 sm:px-6 py-12 sm:py-16">
         <section className="bg-white border border-[#E4E2DD] rounded-lg p-6 sm:p-8 space-y-6">
           <div className="space-y-2 text-center">
             <div className="w-11 h-11 rounded-md bg-[#FFFBEB] border border-[#B45309]/30 text-[#B45309] flex items-center justify-center mx-auto">
-              {configured ? (
+              {configured || !backendAvailable ? (
                 <Lock className="w-5 h-5" aria-hidden="true" />
               ) : (
                 <ShieldCheck className="w-5 h-5" aria-hidden="true" />
               )}
             </div>
             <h1 className="font-display text-xl sm:text-2xl font-bold text-[#18181B]">
-              {configured ? 'Admin Panel Sign In' : 'First-Run Admin Setup'}
+              {!backendAvailable
+                ? 'Admin Panel Sign In'
+                : configured
+                  ? 'Admin Panel Sign In'
+                  : 'First-Run Admin Setup'}
             </h1>
             <p className="text-xs text-[#52525B] leading-relaxed">
-              {configured
-                ? 'Enter your administrator email and password to view candidate skill responses.'
-                : 'Create the administrator email and password for SRK Modular Furniture Co. This setup locks automatically after saving.'}
+              {!backendAvailable
+                ? `Sign in with your authorized recruiter Google account (${FIREBASE_ADMIN_EMAIL}) to view saved responses.`
+                : configured
+                  ? 'Enter your administrator email and password to view candidate skill responses.'
+                  : 'Create the administrator email and password for SRK Modular Furniture Co. This setup locks automatically after saving.'}
             </p>
           </div>
 
-          <form
-            onSubmit={configured ? handleLoginSubmit : handleSetupSubmit}
-            className="space-y-4"
-          >
-            <div>
-              <label
-                htmlFor="admin-email"
-                className="block text-xs font-semibold text-[#18181B] mb-1.5"
-              >
-                Admin Email
-              </label>
-              <input
-                id="admin-email"
-                type="email"
-                required
-                autoComplete="username"
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="name@company.com"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#F8F7F4] border border-[#D4D0C8] rounded-md focus:outline-none focus:border-[#B45309] focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-password"
-                className="block text-xs font-semibold text-[#18181B] mb-1.5"
-              >
-                Password
-              </label>
-              <input
-                id="admin-password"
-                type="password"
-                required
-                minLength={configured ? 1 : 6}
-                autoComplete={configured ? 'current-password' : 'new-password'}
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder={
-                  configured ? 'Enter password' : 'Minimum 6 characters'
-                }
-                className="w-full px-3.5 py-2.5 text-sm bg-[#F8F7F4] border border-[#D4D0C8] rounded-md focus:outline-none focus:border-[#B45309] focus:bg-white"
-              />
-            </div>
-
-            {!configured && (
+          {backendAvailable && (
+            <form
+              onSubmit={configured ? handleLoginSubmit : handleSetupSubmit}
+              className="space-y-4"
+            >
               <div>
                 <label
-                  htmlFor="admin-password-confirm"
+                  htmlFor="admin-email"
                   className="block text-xs font-semibold text-[#18181B] mb-1.5"
                 >
-                  Confirm Password
+                  Admin Email
                 </label>
                 <input
-                  id="admin-password-confirm"
-                  type="password"
+                  id="admin-email"
+                  type="email"
                   required
-                  minLength={6}
-                  autoComplete="new-password"
-                  value={confirmPasswordInput}
-                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                  placeholder="Re-enter password"
+                  autoComplete="username"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="name@company.com"
                   className="w-full px-3.5 py-2.5 text-sm bg-[#F8F7F4] border border-[#D4D0C8] rounded-md focus:outline-none focus:border-[#B45309] focus:bg-white"
                 />
               </div>
-            )}
 
-            {authError && (
-              <p
-                role="alert"
-                className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3.5 py-2.5"
+              <div>
+                <label
+                  htmlFor="admin-password"
+                  className="block text-xs font-semibold text-[#18181B] mb-1.5"
+                >
+                  Password
+                </label>
+                <input
+                  id="admin-password"
+                  type="password"
+                  required
+                  minLength={configured ? 1 : 6}
+                  autoComplete={configured ? 'current-password' : 'new-password'}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder={
+                    configured ? 'Enter password' : 'Minimum 6 characters'
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#F8F7F4] border border-[#D4D0C8] rounded-md focus:outline-none focus:border-[#B45309] focus:bg-white"
+                />
+              </div>
+
+              {!configured && (
+                <div>
+                  <label
+                    htmlFor="admin-password-confirm"
+                    className="block text-xs font-semibold text-[#18181B] mb-1.5"
+                  >
+                    Confirm Password
+                  </label>
+                  <input
+                    id="admin-password-confirm"
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmPasswordInput}
+                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#F8F7F4] border border-[#D4D0C8] rounded-md focus:outline-none focus:border-[#B45309] focus:bg-white"
+                  />
+                </div>
+              )}
+
+              {authError && (
+                <p
+                  role="alert"
+                  className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3.5 py-2.5"
+                >
+                  {authError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={authSubmitting}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#27272A] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
               >
-                {authError}
-              </p>
-            )}
+                <UserCheck className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {authSubmitting
+                    ? configured
+                      ? 'Signing In...'
+                      : 'Saving Admin Setup...'
+                    : configured
+                      ? 'Sign In to Admin Panel'
+                      : 'Create Admin Account'}
+                </span>
+              </button>
+            </form>
+          )}
 
-            <button
-              type="submit"
-              disabled={authSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#18181B] hover:bg-[#27272A] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
+          {!backendAvailable && authError && (
+            <p
+              role="alert"
+              className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-md px-3.5 py-2.5"
             >
-              <UserCheck className="w-4 h-4" aria-hidden="true" />
-              <span>
-                {authSubmitting
-                  ? configured
-                    ? 'Signing In...'
-                    : 'Saving Admin Setup...'
-                  : configured
-                    ? 'Sign In to Admin Panel'
-                    : 'Create Admin Account'}
-              </span>
+              {authError}
+            </p>
+          )}
+
+          <div className={backendAvailable ? 'pt-4 border-t border-[#E4E2DD]' : ''}>
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#18181B] bg-[#F8F7F4] border border-[#D4D0C8] hover:border-[#18181B] rounded-md transition-colors cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sign In with Cloud Recruiter Account (Google)</span>
             </button>
-          </form>
+          </div>
         </section>
       </div>
     );
@@ -355,22 +459,48 @@ export function AdminPanelPage({
             Candidate Machinery Responses ({assessments.length})
           </h1>
           <p className="text-xs text-[#52525B] mt-1">
-            Signed in as <span className="font-mono font-medium">{adminEmail}</span>
+            Signed in as{' '}
+            <span className="font-mono font-medium">
+              {adminEmail ?? firebaseUser?.email}
+            </span>
+            {isFirebaseAdmin ? ' · Firestore Cloud Sync Active' : ''}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadAssessments(token)}
-          disabled={loadingAssessments}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#18181B] bg-white border border-[#E4E2DD] hover:border-[#18181B] rounded-md cursor-pointer whitespace-nowrap self-start sm:self-auto"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${loadingAssessments ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          {!isFirebaseAdmin ? (
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#92400E] bg-[#FFFBEB] border border-[#B45309]/40 hover:border-[#B45309] rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sync Cloud Responses</span>
+            </button>
+          ) : (
+            !token && (
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignOut()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#18181B] bg-white border border-[#E4E2DD] hover:border-[#18181B] rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <span>Sign Out Cloud</span>
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            onClick={() => void loadAllAssessments(token, firebaseUser)}
+            disabled={loadingAssessments}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#18181B] bg-white border border-[#E4E2DD] hover:border-[#18181B] rounded-md cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loadingAssessments ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       {/* Summary Cards */}
