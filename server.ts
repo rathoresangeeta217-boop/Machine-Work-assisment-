@@ -19,7 +19,7 @@ import {
 } from './server/adminAuth.ts';
 
 const PORT = Number(process.env.PORT || 3000);
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.cwd(), '.srk-runtime-data');
 const ASSESSMENTS_FILE = path.resolve(DATA_DIR, 'assessments.json');
 const ADMIN_CREDENTIAL_FILE = path.resolve(DATA_DIR, 'admin.json');
 
